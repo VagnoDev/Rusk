@@ -21,4 +21,5 @@ pub struct EditorContext {
     pub register: Option<Register>,
     pub search_line: Option<String>,
     pub pending_keys: String,
+    pub counter: usize,
 }
