@@ -1,8 +1,11 @@
+use std::char;
+
 use crate::{
     editor::buffer::Buffer,
     normal::{
         motion::MotionState,
         operator::{IndentDirection, Operator},
+        resolver::validate_position,
         scanner::{is_blank, line_len},
         target::{MotionKind, Position, Target},
     },
@@ -232,4 +235,59 @@ pub fn lines_target(buffer: &Buffer, from: Position, count: Option<usize>) -> Ta
     let last = buffer.line_count().saturating_sub(1);
     let span = count.unwrap_or(1).max(1);
     Target::lines(from.line, from.line.saturating_add(span - 1).min(last))
+}
+
+pub fn replace_chars(buffer: &mut Buffer, from: Position, count: Option<usize>, c: char) {
+    let mut col = from.col;
+    if validate_position(buffer, from).is_err() {
+        return;
+    }
+
+    let mut chars: Vec<char> = buffer.lines[from.line].chars().collect();
+    let mut counter = count.unwrap_or(1).min(chars.len() - col);
+
+    while counter != 0 {
+        chars[col] = c;
+        counter -= 1;
+        col += 1
+    }
+    buffer.lines[from.line] = chars.into_iter().collect();
+    buffer.mark_modified();
+    buffer.row = col - 1;
+}
+
+pub fn join_lines(buffer: &mut Buffer, from: Position, count: Option<usize>) {
+    if validate_position(buffer, from).is_err() {
+        return;
+    }
+
+    let mut counter = count.unwrap_or(1).min(buffer.line_count() - from.line - 1);
+
+    if counter == 0 {
+        return;
+    }
+
+    let mut join_position = from.col;
+
+    while counter != 0 {
+        let next = buffer.lines[from.line + 1].trim_start().to_string();
+
+        let current = &mut buffer.lines[from.line];
+        if !current.is_empty() && !next.is_empty() {
+            if !current.ends_with(char::is_whitespace) {
+                join_position = current.chars().count();
+                current.push(' ');
+            } else {
+                join_position = current.chars().count() - 1;
+            }
+        }
+
+        current.push_str(&next);
+
+        buffer.lines.remove(from.line + 1);
+        counter -= 1;
+    }
+
+    buffer.row = join_position;
+    buffer.mark_modified();
 }

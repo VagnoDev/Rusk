@@ -12,6 +12,7 @@ use crate::{
     gui::{display::Display, editor_view::update_viewport, status_bar::send_message},
     input::keyboard::keybinding,
     io::save::save,
+    normal::apply::{join_lines, replace_chars},
 };
 use crossterm::{
     event::{
@@ -421,6 +422,12 @@ fn run_command(
         }
         Command::Scroll { kind, count } => {
             scroll(buffer, context, kind, count.unwrap_or(1), editor_height)
+        }
+        Command::ReplaceChar { count, target } => {
+            replace_chars(buffer, from, count, target);
+        }
+        Command::JoinLine { count } => {
+            join_lines(buffer, from, count);
         }
     }
 }
