@@ -1,8 +1,11 @@
+use std::char;
+
 use crate::{
     editor::buffer::Buffer,
     normal::{
         motion::MotionState,
         operator::{IndentDirection, Operator},
+        resolver::validate_position,
         scanner::{is_blank, line_len},
         target::{MotionKind, Position, Target},
     },
@@ -232,4 +235,23 @@ pub fn lines_target(buffer: &Buffer, from: Position, count: Option<usize>) -> Ta
     let last = buffer.line_count().saturating_sub(1);
     let span = count.unwrap_or(1).max(1);
     Target::lines(from.line, from.line.saturating_add(span - 1).min(last))
+}
+
+pub fn replace_chars(buffer: &mut Buffer, from: Position, count: Option<usize>, c: char) {
+    let mut col = from.col;
+    if validate_position(buffer, from).is_err() {
+        return;
+    }
+
+    let mut chars: Vec<char> = buffer.lines[from.line].chars().collect();
+    let mut counter = count.unwrap_or(1).min(chars.len() - col);
+
+    while counter != 0 {
+        chars[col] = c;
+        counter -= 1;
+        col += 1
+    }
+    buffer.lines[from.line] = chars.into_iter().collect();
+    buffer.mark_modified();
+    buffer.row = col - 1;
 }

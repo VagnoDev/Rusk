@@ -40,6 +40,10 @@ pub enum Command {
         kind: Scroll,
         count: Option<usize>,
     },
+    ReplaceChar {
+        count: Option<usize>,
+        target: char,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +65,7 @@ enum Awaiting {
     Mark,
     MarkLine,
     SetMark,
+    ReplaceChar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,6 +303,14 @@ impl Parser {
             return Parsed::Invalid;
         };
 
+        if awaiting == Awaiting::ReplaceChar {
+            let Some(count) = self.count() else {
+                return Parsed::Invalid;
+            };
+
+            return Parsed::Complete(Command::ReplaceChar { count, target: c });
+        }
+
         let motion = match awaiting {
             Awaiting::Find => Motion::FindChar(c),
             Awaiting::FindBack => Motion::FindCharBack(c),
@@ -306,7 +319,7 @@ impl Parser {
             Awaiting::Mark => Motion::Mark(c),
             Awaiting::MarkLine => Motion::MarkLine(c),
             Awaiting::SetMark => return Parsed::Complete(Command::SetMark(c)),
-            Awaiting::Nothing | Awaiting::G => return Parsed::Invalid,
+            Awaiting::Nothing | Awaiting::G | Awaiting::ReplaceChar => return Parsed::Invalid,
         };
 
         self.finish(motion)
@@ -374,6 +387,7 @@ impl Parser {
                 '/' => return Parsed::Complete(Command::Search { forward: true }),
                 '?' => return Parsed::Complete(Command::Search { forward: false }),
                 'x' => return self.shortcut(Operator::Delete, Motion::Right),
+                'r' => return self.await_char(Awaiting::ReplaceChar),
                 'X' => return self.shortcut(Operator::Delete, Motion::Left),
                 'D' => return self.shortcut(Operator::Delete, Motion::LineEnd),
                 'C' => return self.shortcut(Operator::Change, Motion::LineEnd),
