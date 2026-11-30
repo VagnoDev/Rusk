@@ -45,8 +45,8 @@ pub enum Command {
         target: char,
     },
     JoinLine {
-        count: Option<usize>
-    }
+        count: Option<usize>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -391,12 +391,12 @@ impl Parser {
                 '?' => return Parsed::Complete(Command::Search { forward: false }),
                 'x' => return self.shortcut(Operator::Delete, Motion::Right),
                 'r' => return self.await_char(Awaiting::ReplaceChar),
-                'J'=> {
+                'J' => {
                     let Some(count) = self.count() else {
-                        return Parsed::Invalid
+                        return Parsed::Invalid;
                     };
 
-                    return Parsed::Complete(Command::JoinLine { count })
+                    return Parsed::Complete(Command::JoinLine { count });
                 }
                 'X' => return self.shortcut(Operator::Delete, Motion::Left),
                 'D' => return self.shortcut(Operator::Delete, Motion::LineEnd),

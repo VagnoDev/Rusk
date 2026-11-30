@@ -1,10 +1,18 @@
 use std::{io::stdout, path::PathBuf, time::Instant};
 
 use crate::{
-    Status::Continue, app::{
+    Status::Continue,
+    app::{
         messages::MessageLevel,
         mode::{Mode, set_command, set_normal, set_search},
-    }, commands::{executor, parser}, editor::editing::{insert_backward, insert_newline, remove_char}, explorer::tree::{Explorer, read_dir}, gui::{display::Display, editor_view::update_viewport, status_bar::send_message}, input::keyboard::keybinding, io::save::save, normal::apply::{join_lines, replace_chars},
+    },
+    commands::{executor, parser},
+    editor::editing::{insert_backward, insert_newline, remove_char},
+    explorer::tree::{Explorer, read_dir},
+    gui::{display::Display, editor_view::update_viewport, status_bar::send_message},
+    input::keyboard::keybinding,
+    io::save::save,
+    normal::apply::{join_lines, replace_chars},
 };
 use crossterm::{
     event::{
@@ -417,7 +425,7 @@ fn run_command(
         }
         Command::ReplaceChar { count, target } => {
             replace_chars(buffer, from, count, target);
-        },
+        }
         Command::JoinLine { count } => {
             join_lines(buffer, from, count);
         }
