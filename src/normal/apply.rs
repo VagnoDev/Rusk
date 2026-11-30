@@ -255,3 +255,39 @@ pub fn replace_chars(buffer: &mut Buffer, from: Position, count: Option<usize>, 
     buffer.mark_modified();
     buffer.row = col - 1;
 }
+
+pub fn join_lines(buffer: &mut Buffer, from: Position, count: Option<usize>) {
+    if validate_position(buffer, from).is_err() {
+        return;
+    }
+
+    let mut counter = count.unwrap_or(1).min(buffer.line_count() - from.line - 1);
+
+    if counter == 0 {
+        return;
+    }
+
+    let mut join_position = from.col;
+
+    while counter != 0 {
+        let next = buffer.lines[from.line + 1].trim_start().to_string();
+
+        let current = &mut buffer.lines[from.line];
+        if !current.is_empty() && !next.is_empty() {
+            if !current.ends_with(char::is_whitespace) {
+                join_position = current.chars().count();
+                current.push(' ');
+            } else {
+                join_position = current.chars().count() - 1;
+            }
+        }
+
+        current.push_str(&next);
+
+        buffer.lines.remove(from.line + 1);
+        counter -= 1;
+    }
+
+    buffer.row = join_position;
+    buffer.mark_modified();
+}
