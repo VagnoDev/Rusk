@@ -193,6 +193,14 @@ impl Parser {
         }
     }
 
+    pub fn pending_count(&self) -> Option<usize> {
+        self.count().flatten()
+    }
+
+    pub fn accepts_open_line(&self) -> bool {
+        self.awaiting == Awaiting::Nothing && self.operator.is_none()
+    }
+
     fn finish(&self, motion: Motion) -> Parsed {
         let Some(count) = self.count() else {
             return Parsed::Invalid;

@@ -38,7 +38,7 @@ use crate::normal::{
 use crate::{
     app::actions::Action::{self},
     editor::buffer,
-    editor::editing::{insert_char, insert_forward},
+    editor::editing::{insert_char, insert_forward, open_line_above, open_line_below},
 };
 use crossterm::terminal;
 use std::collections::VecDeque;
@@ -148,6 +148,7 @@ fn main() -> std::io::Result<()> {
         register: None,
         search_line: None,
         pending_keys: String::new(),
+        counter: 0,
     };
 
     terminal::enable_raw_mode()?;
@@ -485,6 +486,19 @@ fn normal_key(
             }
             _ => {}
         }
+    }
+    if let Key::Char(c @ ('o' | 'O')) = key
+        && context.parser.accepts_open_line()
+    {
+        context.counter = context.parser.pending_count().unwrap_or(1);
+        context.parser.reset();
+        context.pending_keys.clear();
+        if c == 'O' {
+            open_line_above(buffer, context);
+        } else {
+            open_line_below(buffer, context);
+        }
+        return None;
     }
     match context.parser.feed(key) {
         Parsed::Incomplete => match key {
@@ -890,6 +904,7 @@ mod tests {
             register: None,
             search_line: None,
             pending_keys: String::new(),
+            counter: 0,
         };
         (buffer, context)
     }

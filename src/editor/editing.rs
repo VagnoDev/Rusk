@@ -23,6 +23,42 @@ pub fn insert_backward(context: &mut EditorContext) {
     context.mode = Mode::Insert;
 }
 
+pub fn open_line_below(buffer: &mut Buffer, context: &mut EditorContext) {
+    let mut counter = match context.counter {
+        0 => 1,
+        _ => context.counter,
+    };
+    let col = buffer.column;
+
+    while counter != 0 {
+        buffer.lines.insert(col + 1, "".to_string());
+        counter -= 1;
+    }
+    buffer.row = 0;
+    buffer.column = col + 1;
+    buffer.modified = true;
+    context.mode = Mode::Insert;
+    context.counter = 0;
+}
+
+pub fn open_line_above(buffer: &mut Buffer, context: &mut EditorContext) {
+    let mut counter = match context.counter {
+        0 => 1,
+        _ => context.counter,
+    };
+    let col = buffer.column;
+
+    while counter != 0 {
+        buffer.lines.insert(col, "".to_string());
+        counter -= 1;
+    }
+    buffer.row = 0;
+    buffer.column = col;
+    buffer.modified = true;
+    context.mode = Mode::Insert;
+    context.counter = 0;
+}
+
 pub fn remove_char(buffer: &mut Buffer) {
     if buffer.row > 0 {
         let modified = buffer.remove_char_at(buffer.row - 1, buffer.column);
