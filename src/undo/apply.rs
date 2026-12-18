@@ -112,4 +112,3 @@ pub fn apply_redo_steps(buffer: &mut Buffer, tree: &mut UndoTree, steps: &[NodeI
         is_undo: false,
     }
 }
-

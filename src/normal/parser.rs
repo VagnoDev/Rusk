@@ -40,6 +40,12 @@ pub enum Command {
         kind: Scroll,
         count: Option<usize>,
     },
+    Undo {
+        count: Option<usize>,
+    },
+    Redo {
+        count: Option<usize>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,6 +261,14 @@ impl Parser {
             return Parsed::Invalid;
         }
 
+        let Some(count) = self.count() else {
+            return Parsed::Invalid;
+        };
+
+        if c == 'r' {
+            return Parsed::Complete(Command::Redo { count });
+        }
+
         let kind = match c {
             'f' => Scroll::PageDown,
             'b' => Scroll::PageUp,
@@ -263,10 +277,7 @@ impl Parser {
             _ => return Parsed::Invalid,
         };
 
-        match self.count() {
-            Some(count) => Parsed::Complete(Command::Scroll { kind, count }),
-            None => Parsed::Invalid,
-        }
+        Parsed::Complete(Command::Scroll { kind, count })
     }
 
     fn after_g(&mut self, key: Key) -> Parsed {
@@ -366,6 +377,12 @@ impl Parser {
                 '/' => return Parsed::Complete(Command::Search { forward: true }),
                 '?' => return Parsed::Complete(Command::Search { forward: false }),
                 'x' => return self.shortcut(Operator::Delete, Motion::Right),
+                'u' => {
+                    return match self.count() {
+                        Some(count) => Parsed::Complete(Command::Undo { count }),
+                        None => Parsed::Invalid,
+                    };
+                }
                 'X' => return self.shortcut(Operator::Delete, Motion::Left),
                 'D' => return self.shortcut(Operator::Delete, Motion::LineEnd),
                 'C' => return self.shortcut(Operator::Change, Motion::LineEnd),
