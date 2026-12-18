@@ -55,6 +55,7 @@ mod gui;
 mod input;
 mod io;
 mod normal;
+mod undo;
 
 pub struct App {
     buffers: Vec<OpenBuffer>,

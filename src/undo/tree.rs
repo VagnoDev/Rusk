@@ -73,7 +73,7 @@ impl UndoTree {
 
     pub fn set_current(&mut self, id: NodeId) {
         self.current = id
-    } 
+    }
 
     pub fn node(&self, id: NodeId) -> &UndoNode {
         &self.nodes[id]
