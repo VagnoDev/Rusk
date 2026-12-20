@@ -7,7 +7,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{editor::buffer::Buffer, undo::tree::UndoTree};
+use crate::{
+    editor::buffer::Buffer,
+    undo::{limits::enforce_limits, tree::UndoTree},
+};
 
 #[derive(Serialize)]
 struct SaveUndo<'a> {
@@ -54,7 +57,9 @@ pub fn load_undo(path: &Path, expected_hash: u64) -> io::Result<UndoTree> {
         ));
     };
 
-    Ok(undo.tree)
+    let mut tree = undo.tree;
+    enforce_limits(&mut tree);
+    Ok(tree)
 }
 
 pub fn hash_buffer(buffer: &Buffer) -> u64 {

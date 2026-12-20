@@ -2,7 +2,10 @@ use std::{collections::HashSet, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::undo::entry::{CursorPos, LineDelta, NodeId, Seq, UndoNode};
+use crate::undo::{
+    entry::{CursorPos, LineDelta, NodeId, Seq, UndoNode},
+    limits::{UndoLimits, enforce_limits},
+};
 
 #[derive(Serialize, Deserialize)]
 pub struct UndoTree {
@@ -11,6 +14,8 @@ pub struct UndoTree {
     saved_mode: Option<NodeId>,
     next_seq: Seq,
     save_count: usize,
+    #[serde(default)]
+    limits: UndoLimits,
 }
 
 impl UndoTree {
@@ -33,6 +38,7 @@ impl UndoTree {
             saved_mode: if is_file_saved { Some(0) } else { None },
             next_seq: 1,
             save_count: 0,
+            limits: UndoLimits::default(),
         }
     }
 
@@ -63,7 +69,8 @@ impl UndoTree {
         old_node.active_child = Some(new_id);
         self.current = new_id;
         self.next_seq += 1;
-        new_id
+        enforce_limits(self);
+        self.current
     }
 
     pub fn mark_saved(&mut self) {
@@ -143,5 +150,34 @@ impl UndoTree {
 
     pub fn node_count(&self) -> usize {
         self.nodes.len()
+    }
+
+    pub fn limits(&self) -> UndoLimits {
+        self.limits
+    }
+
+    pub fn set_limits(&mut self, limits: UndoLimits) {
+        self.limits = limits;
+        enforce_limits(self);
+    }
+
+    pub fn prune(&mut self) {
+        enforce_limits(self);
+    }
+
+    pub(crate) fn take_graph(&mut self) -> (Vec<UndoNode>, NodeId, Option<NodeId>) {
+        let nodes = std::mem::take(&mut self.nodes);
+        (nodes, self.current, self.saved_mode)
+    }
+
+    pub(crate) fn restore_graph(
+        &mut self,
+        nodes: Vec<UndoNode>,
+        current: NodeId,
+        saved_mode: Option<NodeId>,
+    ) {
+        self.nodes = nodes;
+        self.current = current;
+        self.saved_mode = saved_mode;
     }
 }
