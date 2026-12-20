@@ -52,6 +52,13 @@ pub enum Command {
     UndoPrev {
         count: Option<usize>,
     },
+    ReplaceChar {
+        count: Option<usize>,
+        target: char,
+    },
+    JoinLine {
+        count: Option<usize>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +80,7 @@ enum Awaiting {
     Mark,
     MarkLine,
     SetMark,
+    ReplaceChar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,6 +213,14 @@ impl Parser {
         }
     }
 
+    pub fn pending_count(&self) -> Option<usize> {
+        self.count().flatten()
+    }
+
+    pub fn accepts_open_line(&self) -> bool {
+        self.awaiting == Awaiting::Nothing && self.operator.is_none()
+    }
+
     fn finish(&self, motion: Motion) -> Parsed {
         let Some(count) = self.count() else {
             return Parsed::Invalid;
@@ -325,6 +341,14 @@ impl Parser {
             return Parsed::Invalid;
         };
 
+        if awaiting == Awaiting::ReplaceChar {
+            let Some(count) = self.count() else {
+                return Parsed::Invalid;
+            };
+
+            return Parsed::Complete(Command::ReplaceChar { count, target: c });
+        }
+
         let motion = match awaiting {
             Awaiting::Find => Motion::FindChar(c),
             Awaiting::FindBack => Motion::FindCharBack(c),
@@ -333,7 +357,7 @@ impl Parser {
             Awaiting::Mark => Motion::Mark(c),
             Awaiting::MarkLine => Motion::MarkLine(c),
             Awaiting::SetMark => return Parsed::Complete(Command::SetMark(c)),
-            Awaiting::Nothing | Awaiting::G => return Parsed::Invalid,
+            Awaiting::Nothing | Awaiting::G | Awaiting::ReplaceChar => return Parsed::Invalid,
         };
 
         self.finish(motion)
@@ -406,6 +430,14 @@ impl Parser {
                         Some(count) => Parsed::Complete(Command::Undo { count }),
                         None => Parsed::Invalid,
                     };
+                }
+                'r' => return self.await_char(Awaiting::ReplaceChar),
+                'J' => {
+                    let Some(count) = self.count() else {
+                        return Parsed::Invalid;
+                    };
+
+                    return Parsed::Complete(Command::JoinLine { count });
                 }
                 'X' => return self.shortcut(Operator::Delete, Motion::Left),
                 'D' => return self.shortcut(Operator::Delete, Motion::LineEnd),
