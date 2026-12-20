@@ -13,6 +13,13 @@ use crate::{
     input::keyboard::keybinding,
     io::save::save,
     normal::apply::{join_lines, replace_chars},
+    undo::{
+        apply::{UndoOutcome, apply_plan, apply_redo_steps, apply_undo_steps},
+        format::format_outcome,
+        navigate::{find_by_next_seq, find_by_prev_seq, plan_redo, plan_transition, plan_undo},
+        recorder::UndoRecorder,
+        tree::UndoTree,
+    },
 };
 use crossterm::{
     event::{
@@ -44,8 +51,7 @@ use crate::{
 use crossterm::terminal;
 use std::collections::VecDeque;
 
-use crate::app::context;
-use crate::context::EditorContext;
+use crate::app::context::EditorContext;
 use crate::editor::buffer::Buffer;
 
 mod app;
@@ -56,6 +62,7 @@ mod gui;
 mod input;
 mod io;
 mod normal;
+mod undo;
 
 pub struct App {
     buffers: Vec<OpenBuffer>,
@@ -67,6 +74,8 @@ pub struct App {
 pub struct OpenBuffer {
     pub path: Option<PathBuf>,
     pub buffer: Buffer,
+    pub undo_tree: UndoTree,
+    pub undo_recorder: UndoRecorder,
 }
 
 pub enum Status {
@@ -92,6 +101,8 @@ fn main() -> std::io::Result<()> {
                         ending: buffer::LineEnding::Lf,
                         final_newline: false,
                     },
+                    undo_tree: UndoTree::new(true),
+                    undo_recorder: UndoRecorder::default(),
                 }],
                 explorer: read_dir(&PathBuf::from(&path), 0),
                 sidebar_visible: false,
@@ -109,6 +120,8 @@ fn main() -> std::io::Result<()> {
                     buffers: vec![OpenBuffer {
                         path: Some(file_path.to_path_buf()),
                         buffer: buffer::fetch(path)?,
+                        undo_tree: UndoTree::new(true),
+                        undo_recorder: UndoRecorder::default(),
                     }],
                     explorer: read_dir(&PathBuf::from(parent), 0),
                     sidebar_visible: false,
@@ -127,6 +140,8 @@ fn main() -> std::io::Result<()> {
                     ending: buffer::LineEnding::Lf,
                     final_newline: false,
                 },
+                undo_tree: UndoTree::new(true),
+                undo_recorder: UndoRecorder::default(),
             }],
             explorer: read_dir(&PathBuf::from("."), 0),
             sidebar_visible: false,
@@ -354,6 +369,8 @@ fn run_command(
     context: &mut EditorContext,
     command: Command,
     editor_height: usize,
+    recorder: &mut UndoRecorder,
+    tree: &mut UndoTree,
 ) {
     sync_viewport(context, editor_height);
     let from = Position::new(buffer.column, buffer.row);
@@ -400,7 +417,18 @@ fn run_command(
             if let Ok(MotionResult::Operator(target)) = result
                 && let Ok(target) = finalize_target(buffer, operator, target)
             {
-                finish_operator(buffer, context, operator, direction, target, from);
+                finish_operator(
+                    buffer,
+                    context,
+                    OperatorExecution {
+                        operator,
+                        direction,
+                        target,
+                        from,
+                    },
+                    recorder,
+                    tree,
+                );
             }
         }
         Command::Lines {
@@ -409,7 +437,18 @@ fn run_command(
             direction,
         } => {
             let target = lines_target(buffer, from, count);
-            finish_operator(buffer, context, operator, direction, target, from);
+            finish_operator(
+                buffer,
+                context,
+                OperatorExecution {
+                    operator,
+                    direction,
+                    target,
+                    from,
+                },
+                recorder,
+                tree,
+            );
         }
         Command::SetMark(name) => {
             if mark::set(&mut context.motion_state, name, from).is_err() {
@@ -423,6 +462,52 @@ fn run_command(
         Command::Scroll { kind, count } => {
             scroll(buffer, context, kind, count.unwrap_or(1), editor_height)
         }
+        Command::Undo { count } => {
+            let steps = count.unwrap_or(1);
+            let undo_plan = plan_undo(tree, steps);
+            let modify = apply_undo_steps(buffer, tree, &undo_plan);
+            let outcome = format_outcome(&modify);
+
+            send_message(context, outcome, MessageLevel::Success);
+        }
+        Command::Redo { count } => {
+            let steps = count.unwrap_or(1);
+            let redo_plan = plan_redo(tree, steps);
+            let modify = apply_redo_steps(buffer, tree, &redo_plan);
+            let outcome = format_outcome(&modify);
+
+            send_message(context, outcome, MessageLevel::Success);
+        }
+        Command::UndoPrev { count } => {
+            let steps = count.unwrap_or(1);
+            let mut outcome = UndoOutcome::AlreadyAtOldest;
+
+            for _ in 0..steps {
+                let Some(target) = find_by_prev_seq(tree) else {
+                    break;
+                };
+                let plan = plan_transition(tree, target);
+                outcome = apply_plan(buffer, tree, &plan.undo, &plan.redo);
+            }
+
+            let outcome = format_outcome(&outcome);
+            send_message(context, outcome, MessageLevel::Success);
+        }
+        Command::UndoNext { count } => {
+            let steps = count.unwrap_or(1);
+            let mut outcome = UndoOutcome::AlreadyAtNewest;
+
+            for _ in 0..steps {
+                let Some(target) = find_by_next_seq(tree) else {
+                    break;
+                };
+                let plan = plan_transition(tree, target);
+                outcome = apply_plan(buffer, tree, &plan.undo, &plan.redo);
+            }
+
+            let outcome = format_outcome(&outcome);
+            send_message(context, outcome, MessageLevel::Success);
+        }
         Command::ReplaceChar { count, target } => {
             replace_chars(buffer, from, count, target);
         }
@@ -432,21 +517,28 @@ fn run_command(
     }
 }
 
-fn finish_operator(
-    buffer: &mut Buffer,
-    context: &mut EditorContext,
+struct OperatorExecution {
     operator: Operator,
     direction: Option<IndentDirection>,
     target: Target,
     from: Position,
+}
+
+fn finish_operator(
+    buffer: &mut Buffer,
+    context: &mut EditorContext,
+    exec: OperatorExecution,
+    recorder: &mut UndoRecorder,
+    tree: &mut UndoTree,
 ) {
     let applied = apply(
         buffer,
         &mut context.motion_state,
-        operator,
-        direction,
-        target,
-        from,
+        exec.operator,
+        exec.direction,
+        exec.target,
+        exec.from,
+        recorder,
     );
     apply_cursor(buffer, applied.cursor);
     if applied.register.is_some() {
@@ -454,6 +546,8 @@ fn finish_operator(
     }
     if applied.insert {
         context.mode = Mode::Insert;
+    } else {
+        recorder.sync(buffer, tree);
     }
 }
 
@@ -462,6 +556,8 @@ fn normal_key(
     context: &mut EditorContext,
     key: Key,
     editor_height: usize,
+    recorder: &mut UndoRecorder,
+    tree: &mut UndoTree,
 ) -> Option<Status> {
     if context.parser.is_idle() {
         if context.pending_space {
@@ -480,10 +576,12 @@ fn normal_key(
             }
             Key::Char('a') => {
                 insert_forward(buffer, context);
+                recorder.begin(buffer);
                 return None;
             }
             Key::Char('i') => {
                 insert_backward(context);
+                recorder.begin(buffer);
                 return None;
             }
             Key::Char(':') => {
@@ -517,7 +615,7 @@ fn normal_key(
         },
         Parsed::Complete(command) => {
             context.pending_keys.clear();
-            run_command(buffer, context, command, editor_height);
+            run_command(buffer, context, command, editor_height, recorder, tree);
         }
         _ => context.pending_keys.clear(),
     }
@@ -621,6 +719,8 @@ fn open_file(
                 buffers.push(OpenBuffer {
                     path: Some(path.clone()),
                     buffer,
+                    undo_tree: UndoTree::new(true),
+                    undo_recorder: UndoRecorder::default(),
                 });
                 *active_buffer = buffers.len() - 1;
                 true
@@ -691,6 +791,8 @@ fn edit(
             );
             return;
         }
+        buffers[*active_buffer].undo_tree = UndoTree::new(true);
+        buffers[*active_buffer].undo_recorder = UndoRecorder::default();
     } else {
         let previous = *active_buffer;
         if !open_file(buffers, active_buffer, context, target.clone()) {
@@ -701,6 +803,8 @@ fn edit(
             && let Ok(fresh) = buffer::fetch(previous_path.to_string_lossy().as_ref())
         {
             buffers[previous].buffer = fresh;
+            buffers[previous].undo_tree = UndoTree::new(true);
+            buffers[previous].undo_recorder = UndoRecorder::default();
         }
     }
 
@@ -723,20 +827,32 @@ fn manager(
 
     match context.mode {
         Mode::Normal => {
-            let lines = &mut buffers[*active_buffer].buffer;
+            let open = &mut buffers[*active_buffer];
             if let Action::NormalKey(key) = first
-                && let Some(status) = normal_key(lines, context, key, editor_height)
+                && let Some(status) = normal_key(
+                    &mut open.buffer,
+                    context,
+                    key,
+                    editor_height,
+                    &mut open.undo_recorder,
+                    &mut open.undo_tree,
+                )
             {
                 return Ok(status);
             }
         }
         Mode::Insert => {
-            let lines = &mut buffers[*active_buffer].buffer;
+            let open = &mut buffers[*active_buffer];
             match first {
-                Action::InsertChar(char) => insert_char(char, lines),
-                Action::SetNormal => set_normal(context),
-                Action::RemoveChar => remove_char(lines),
-                Action::InserNewLine => insert_newline(lines),
+                Action::InsertChar(char) => {
+                    insert_char(char, &mut open.buffer, &mut open.undo_recorder)
+                }
+                Action::SetNormal => {
+                    set_normal(context);
+                    open.undo_recorder.sync(&open.buffer, &mut open.undo_tree);
+                }
+                Action::RemoveChar => remove_char(&mut open.buffer, &mut open.undo_recorder),
+                Action::InserNewLine => insert_newline(&mut open.buffer, &mut open.undo_recorder),
                 _ => {}
             }
         }
@@ -765,6 +881,7 @@ fn manager(
                             Ok(()) => {
                                 context.file_path = Some(path.to_path_buf());
                                 buffers[*active_buffer].path = Some(path.to_path_buf());
+                                buffers[*active_buffer].undo_tree.mark_saved();
                                 context.command_buffer.clear();
                                 context.savedialog = false;
                                 set_normal(context);
@@ -824,8 +941,23 @@ fn manager(
                         &command,
                         parser::Command::Write(_) | parser::Command::WriteQuit(_)
                     );
+                    let is_undo = matches!(
+                        &command,
+                        parser::Command::Undo(_)
+                            | parser::Command::Earlier(_)
+                            | parser::Command::Later(_)
+                            | parser::Command::UndoList
+                            | parser::Command::Wundo(_)
+                            | parser::Command::Rundo(_)
+                    );
                     let force = matches!(&command, parser::Command::ForceQuit);
-                    let status = match executor::execute(command, lines, context) {
+                    let open = &mut buffers[*active_buffer];
+                    let status = match executor::execute(
+                        command,
+                        &mut open.buffer,
+                        context,
+                        &mut open.undo_tree,
+                    ) {
                         Ok(status) => status,
                         Err(error) => {
                             set_normal(context);
@@ -838,8 +970,15 @@ fn manager(
                         }
                     };
 
+                    if is_undo {
+                        set_normal(context);
+                    }
+
                     if is_saving {
                         buffers[*active_buffer].path = context.file_path.clone();
+                        if !buffers[*active_buffer].buffer.modified {
+                            buffers[*active_buffer].undo_tree.mark_saved();
+                        }
                     }
 
                     if is_write {
@@ -917,8 +1056,10 @@ mod tests {
     }
 
     fn keys(buffer: &mut Buffer, context: &mut EditorContext, input: &str) {
+        let mut recorder = UndoRecorder::default();
+        let mut tree = UndoTree::new(true);
         for c in input.chars() {
-            normal_key(buffer, context, Key::Char(c), 10);
+            normal_key(buffer, context, Key::Char(c), 10, &mut recorder, &mut tree);
         }
     }
 
@@ -1099,16 +1240,18 @@ mod tests {
         let text: Vec<String> = (0..50).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = text.iter().map(|s| s.as_str()).collect();
         let (mut b, mut c) = setup(&refs);
-        normal_key(&mut b, &mut c, Key::Ctrl('d'), 10);
+        let mut recorder = UndoRecorder::default();
+        let mut tree = UndoTree::new(true);
+        normal_key(&mut b, &mut c, Key::Ctrl('d'), 10, &mut recorder, &mut tree);
         assert_eq!(c.viewport_top, 5);
         assert_eq!(at(&b).0, 5);
-        normal_key(&mut b, &mut c, Key::Ctrl('f'), 10);
+        normal_key(&mut b, &mut c, Key::Ctrl('f'), 10, &mut recorder, &mut tree);
         assert_eq!(c.viewport_top, 15);
         assert_eq!(at(&b).0, 15);
-        normal_key(&mut b, &mut c, Key::Ctrl('u'), 10);
+        normal_key(&mut b, &mut c, Key::Ctrl('u'), 10, &mut recorder, &mut tree);
         assert_eq!(c.viewport_top, 10);
         assert_eq!(at(&b).0, 10);
-        normal_key(&mut b, &mut c, Key::Ctrl('b'), 10);
+        normal_key(&mut b, &mut c, Key::Ctrl('b'), 10, &mut recorder, &mut tree);
         assert_eq!(c.viewport_top, 0);
         assert!(at(&b).0 <= 9);
     }
@@ -1116,9 +1259,11 @@ mod tests {
     #[test]
     fn space_e_opens_explorer() {
         let (mut b, mut c) = setup(&["x"]);
-        assert!(normal_key(&mut b, &mut c, Key::Char(' '), 10).is_none());
+        let mut recorder = UndoRecorder::default();
+        let mut tree = UndoTree::new(true);
+        assert!(normal_key(&mut b, &mut c, Key::Char(' '), 10, &mut recorder, &mut tree).is_none());
         assert!(matches!(
-            normal_key(&mut b, &mut c, Key::Char('e'), 10),
+            normal_key(&mut b, &mut c, Key::Char('e'), 10, &mut recorder, &mut tree),
             Some(Status::OpenExplorer)
         ));
     }
@@ -1172,9 +1317,11 @@ mod tests {
     #[test]
     fn pending_keys_clear_on_cancel() {
         let (mut b, mut c) = setup(&["one two"]);
+        let mut recorder = UndoRecorder::default();
+        let mut tree = UndoTree::new(true);
         keys(&mut b, &mut c, "d");
         assert_eq!(c.pending_keys, "d");
-        normal_key(&mut b, &mut c, Key::Esc, 10);
+        normal_key(&mut b, &mut c, Key::Esc, 10, &mut recorder, &mut tree);
         assert_eq!(c.pending_keys, "");
     }
 
@@ -1190,6 +1337,8 @@ mod tests {
         let buffers = vec![OpenBuffer {
             path: Some(path.to_path_buf()),
             buffer: buffer::fetch(path.to_str().unwrap()).unwrap(),
+            undo_tree: UndoTree::new(true),
+            undo_recorder: UndoRecorder::default(),
         }];
         (buffers, c)
     }
@@ -1294,6 +1443,8 @@ mod tests {
         let mut buffers = vec![OpenBuffer {
             path: None,
             buffer: b,
+            undo_tree: UndoTree::new(true),
+            undo_recorder: UndoRecorder::default(),
         }];
         let mut active = 0;
         edit(&mut buffers, &mut active, &mut c, None, false, 10);
@@ -1309,6 +1460,8 @@ mod tests {
         buffers.push(OpenBuffer {
             path: Some(other.clone()),
             buffer: buffer::fetch(other.to_str().unwrap()).unwrap(),
+            undo_tree: UndoTree::new(true),
+            undo_recorder: UndoRecorder::default(),
         });
         assert!(!unsaved_changes(&buffers, 0, &mut c));
         buffers[1].buffer.modified = true;
@@ -1324,7 +1477,8 @@ mod tests {
         let (mut buffers, mut c) = open(&path);
         buffers[0].buffer.modified = true;
         let command = parser::Command::Write(Some(other.to_string_lossy().to_string()));
-        executor::execute(command, &mut buffers[0].buffer, &mut c).unwrap();
+        let open = &mut buffers[0];
+        executor::execute(command, &mut open.buffer, &mut c, &mut open.undo_tree).unwrap();
         assert!(buffers[0].buffer.modified);
         assert_eq!(c.file_path, Some(path.clone()));
         std::fs::remove_file(path).unwrap();
@@ -1335,9 +1489,10 @@ mod tests {
     fn write_names_unnamed_buffer() {
         let other = temp_file("write_unnamed", "");
         let (mut b, mut c) = setup(&["text"]);
+        let mut tree = UndoTree::new(true);
         b.modified = true;
         let command = parser::Command::Write(Some(other.to_string_lossy().to_string()));
-        executor::execute(command, &mut b, &mut c).unwrap();
+        executor::execute(command, &mut b, &mut c, &mut tree).unwrap();
         assert!(!b.modified);
         assert_eq!(c.file_path, Some(other.clone()));
         std::fs::remove_file(other).unwrap();
@@ -1346,9 +1501,10 @@ mod tests {
     #[test]
     fn write_error_keeps_buffer() {
         let (mut b, mut c) = setup(&["text"]);
+        let mut tree = UndoTree::new(true);
         b.modified = true;
         let command = parser::Command::Write(Some("/rusk_missing_dir/file".to_string()));
-        assert!(executor::execute(command, &mut b, &mut c).is_err());
+        assert!(executor::execute(command, &mut b, &mut c, &mut tree).is_err());
         assert!(b.modified);
     }
 }

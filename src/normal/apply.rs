@@ -9,6 +9,7 @@ use crate::{
         scanner::{is_blank, line_len},
         target::{MotionKind, Position, Target},
     },
+    undo::recorder::UndoRecorder,
 };
 
 const INDENT: &str = "    ";
@@ -79,8 +80,16 @@ fn yank_chars(buffer: &Buffer, target: &Target) -> String {
     text
 }
 
-fn delete_chars(buffer: &mut Buffer, state: &mut MotionState, target: &Target) {
+fn delete_chars(
+    buffer: &mut Buffer,
+    state: &mut MotionState,
+    target: &Target,
+    recorder: &mut UndoRecorder,
+) {
     let (start, end) = (target.start, target.end);
+    let old_count = end.line - start.line + 1;
+    recorder.record_change(buffer, start.line, old_count, 1);
+
     let tail = {
         let last = &buffer.lines[end.line];
         last[byte_index(last, end.col)..].to_string()
@@ -127,12 +136,16 @@ pub fn apply(
     direction: Option<IndentDirection>,
     target: Target,
     from: Position,
+    recorder: &mut UndoRecorder,
 ) -> Applied {
     state.desired = None;
     let linewise = target.kind == MotionKind::Line;
 
     if operator == Operator::Indent {
         let (first, end) = lines_of(buffer, &target);
+        let count = end - first;
+        recorder.begin(buffer);
+        recorder.record_change(buffer, first, count, count);
         indent_lines(
             buffer,
             first,
@@ -171,8 +184,16 @@ pub fn apply(
                 }
             }
             Operator::Delete => {
+                let old_count = end - first;
+                let new_count = if old_count == buffer.line_count() {
+                    1
+                } else {
+                    0
+                };
+                recorder.begin(buffer);
+                recorder.record_change(buffer, first, old_count, new_count);
                 buffer.lines.drain(first..end);
-                drop_lines(state, first, end - first);
+                drop_lines(state, first, old_count);
                 if buffer.lines.is_empty() {
                     buffer.lines.push(String::new());
                 }
@@ -186,6 +207,9 @@ pub fn apply(
                 }
             }
             _ => {
+                let old_count = end - first;
+                recorder.begin(buffer);
+                recorder.record_change(buffer, first, old_count, 1);
                 buffer.lines.drain(first + 1..end);
                 drop_lines(state, first + 1, end - first - 1);
                 buffer.lines[first].clear();
@@ -211,7 +235,8 @@ pub fn apply(
             register,
         },
         Operator::Delete => {
-            delete_chars(buffer, state, &target);
+            recorder.begin(buffer);
+            delete_chars(buffer, state, &target, recorder);
             buffer.mark_modified();
             Applied {
                 cursor: clamp(buffer, target.start),
@@ -220,7 +245,8 @@ pub fn apply(
             }
         }
         _ => {
-            delete_chars(buffer, state, &target);
+            recorder.begin(buffer);
+            delete_chars(buffer, state, &target, recorder);
             buffer.mark_modified();
             Applied {
                 cursor: target.start,

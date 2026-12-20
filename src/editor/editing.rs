@@ -1,9 +1,11 @@
 use crate::app::context::EditorContext;
 use crate::app::mode::Mode;
 use crate::editor::buffer::Buffer;
+use crate::undo::recorder::UndoRecorder;
 
-pub fn insert_char(c: char, buffer: &mut Buffer) {
+pub fn insert_char(c: char, buffer: &mut Buffer, recorder: &mut UndoRecorder) {
     let modified = buffer.insert_char_at(buffer.row, buffer.column, c);
+    recorder.record_change(buffer, buffer.column, 1, 1);
     if modified {
         buffer.row += 1;
         buffer.mark_modified();
@@ -59,8 +61,9 @@ pub fn open_line_above(buffer: &mut Buffer, context: &mut EditorContext) {
     context.counter = 0;
 }
 
-pub fn remove_char(buffer: &mut Buffer) {
+pub fn remove_char(buffer: &mut Buffer, recorder: &mut UndoRecorder) {
     if buffer.row > 0 {
+        recorder.record_change(buffer, buffer.column, 1, 1);
         let modified = buffer.remove_char_at(buffer.row - 1, buffer.column);
         if modified.is_some() {
             buffer.row -= 1;
@@ -73,6 +76,8 @@ pub fn remove_char(buffer: &mut Buffer) {
         let current_line = current_line.to_string();
 
         let previous_len = buffer.char_count(buffer.column - 1).unwrap_or(0);
+
+        recorder.record_change(buffer, buffer.column - 1, 2, 1);
 
         {
             let Some(previous) = buffer.line_mut(buffer.column - 1) else {
@@ -89,8 +94,9 @@ pub fn remove_char(buffer: &mut Buffer) {
     }
 }
 
-pub fn insert_newline(buffer: &mut Buffer) {
+pub fn insert_newline(buffer: &mut Buffer, recorder: &mut UndoRecorder) {
     let row = buffer.row;
+    recorder.record_change(buffer, buffer.column, 1, 2);
     let rest = {
         let Some(line) = buffer.line_mut(buffer.column) else {
             return;

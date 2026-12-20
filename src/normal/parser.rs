@@ -40,6 +40,18 @@ pub enum Command {
         kind: Scroll,
         count: Option<usize>,
     },
+    Undo {
+        count: Option<usize>,
+    },
+    Redo {
+        count: Option<usize>,
+    },
+    UndoNext {
+        count: Option<usize>,
+    },
+    UndoPrev {
+        count: Option<usize>,
+    },
     ReplaceChar {
         count: Option<usize>,
         target: char,
@@ -271,6 +283,14 @@ impl Parser {
             return Parsed::Invalid;
         }
 
+        let Some(count) = self.count() else {
+            return Parsed::Invalid;
+        };
+
+        if c == 'r' {
+            return Parsed::Complete(Command::Redo { count });
+        }
+
         let kind = match c {
             'f' => Scroll::PageDown,
             'b' => Scroll::PageUp,
@@ -279,16 +299,31 @@ impl Parser {
             _ => return Parsed::Invalid,
         };
 
-        match self.count() {
-            Some(count) => Parsed::Complete(Command::Scroll { kind, count }),
-            None => Parsed::Invalid,
-        }
+        Parsed::Complete(Command::Scroll { kind, count })
     }
 
     fn after_g(&mut self, key: Key) -> Parsed {
         let Key::Char(c) = key else {
             return Parsed::Invalid;
         };
+
+        if self.operator.is_none() {
+            match c {
+                '+' => {
+                    return match self.count() {
+                        Some(count) => Parsed::Complete(Command::UndoNext { count }),
+                        None => Parsed::Invalid,
+                    };
+                }
+                '-' => {
+                    return match self.count() {
+                        Some(count) => Parsed::Complete(Command::UndoPrev { count }),
+                        None => Parsed::Invalid,
+                    };
+                }
+                _ => {}
+            }
+        }
 
         let motion = match c {
             'g' => Motion::FileStart,
@@ -390,6 +425,12 @@ impl Parser {
                 '/' => return Parsed::Complete(Command::Search { forward: true }),
                 '?' => return Parsed::Complete(Command::Search { forward: false }),
                 'x' => return self.shortcut(Operator::Delete, Motion::Right),
+                'u' => {
+                    return match self.count() {
+                        Some(count) => Parsed::Complete(Command::Undo { count }),
+                        None => Parsed::Invalid,
+                    };
+                }
                 'r' => return self.await_char(Awaiting::ReplaceChar),
                 'J' => {
                     let Some(count) = self.count() else {
