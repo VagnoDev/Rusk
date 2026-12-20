@@ -1,5 +1,5 @@
 use crate::{
-    editor::buffer::{self, Buffer},
+    editor::buffer::Buffer,
     undo::{
         entry::{CursorPos, LineDelta},
         tree::UndoTree,
@@ -59,7 +59,6 @@ impl UndoRecorder {
         };
 
         if block.deltas.is_empty() {
-            return;
         } else {
             tree.push_node(
                 block.deltas,

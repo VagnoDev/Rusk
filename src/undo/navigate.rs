@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use crossterm::cursor;
-
 use crate::undo::{entry::NodeId, tree::UndoTree};
 
 pub struct TransitionPlan {
@@ -89,13 +87,7 @@ pub fn plan_transition(tree: &UndoTree, target: NodeId) -> TransitionPlan {
 }
 
 pub fn find_by_seq(tree: &UndoTree, target_seq: usize) -> Option<NodeId> {
-    for id in 0..tree.node_count() {
-        if tree.node(id).seq == target_seq {
-            return Some(id);
-        }
-    }
-
-    None
+    (0..tree.node_count()).find(|&id| tree.node(id).seq == target_seq)
 }
 
 pub fn find_by_prev_seq(tree: &UndoTree) -> Option<NodeId> {

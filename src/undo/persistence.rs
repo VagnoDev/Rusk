@@ -1,8 +1,13 @@
-use std::{fs, hash::{DefaultHasher, Hash, Hasher}, io, path::Path};
+use std::{
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io,
+    path::Path,
+};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{editor::buffer::{self, Buffer}, undo::tree::UndoTree};
+use crate::{editor::buffer::Buffer, undo::tree::UndoTree};
 
 #[derive(Serialize)]
 struct SaveUndo<'a> {

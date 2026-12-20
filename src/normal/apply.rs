@@ -6,7 +6,7 @@ use crate::{
         scanner::{is_blank, line_len},
         target::{MotionKind, Position, Target},
     },
-    undo::{recorder::UndoRecorder, tree::UndoTree},
+    undo::recorder::UndoRecorder,
 };
 
 const INDENT: &str = "    ";
@@ -134,7 +134,6 @@ pub fn apply(
     target: Target,
     from: Position,
     recorder: &mut UndoRecorder,
-    tree: &mut UndoTree,
 ) -> Applied {
     state.desired = None;
     let linewise = target.kind == MotionKind::Line;

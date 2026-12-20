@@ -416,7 +416,16 @@ fn run_command(
                 && let Ok(target) = finalize_target(buffer, operator, target)
             {
                 finish_operator(
-                    buffer, context, operator, direction, target, from, recorder, tree,
+                    buffer,
+                    context,
+                    OperatorExecution {
+                        operator,
+                        direction,
+                        target,
+                        from,
+                    },
+                    recorder,
+                    tree,
                 );
             }
         }
@@ -427,7 +436,16 @@ fn run_command(
         } => {
             let target = lines_target(buffer, from, count);
             finish_operator(
-                buffer, context, operator, direction, target, from, recorder, tree,
+                buffer,
+                context,
+                OperatorExecution {
+                    operator,
+                    direction,
+                    target,
+                    from,
+                },
+                recorder,
+                tree,
             );
         }
         Command::SetMark(name) => {
@@ -491,25 +509,28 @@ fn run_command(
     }
 }
 
-fn finish_operator(
-    buffer: &mut Buffer,
-    context: &mut EditorContext,
+struct OperatorExecution {
     operator: Operator,
     direction: Option<IndentDirection>,
     target: Target,
     from: Position,
+}
+
+fn finish_operator(
+    buffer: &mut Buffer,
+    context: &mut EditorContext,
+    exec: OperatorExecution,
     recorder: &mut UndoRecorder,
     tree: &mut UndoTree,
 ) {
     let applied = apply(
         buffer,
         &mut context.motion_state,
-        operator,
-        direction,
-        target,
-        from,
+        exec.operator,
+        exec.direction,
+        exec.target,
+        exec.from,
         recorder,
-        tree,
     );
     apply_cursor(buffer, applied.cursor);
     if applied.register.is_some() {

@@ -49,10 +49,10 @@ impl UndoTree {
             parent: Some(self.current),
             children: Vec::new(),
             active_child: None,
-            deltas: deltas,
+            deltas,
             timestamp: SystemTime::now(),
             cursor_after: cursore_after,
-            cursor_before: cursor_before,
+            cursor_before,
             save_numbers: None,
         };
 
@@ -114,7 +114,7 @@ impl UndoTree {
             }
         }
 
-        return 0;
+        0
     }
 
     pub fn reset_to_current(&mut self) {

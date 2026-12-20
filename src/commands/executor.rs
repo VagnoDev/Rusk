@@ -12,7 +12,8 @@ use crate::normal::resolver::ResolveError;
 use crate::undo::apply::{UndoOutcome, apply_plan};
 use crate::undo::format::format_outcome;
 use crate::undo::navigate::{
-    find_by_next_seq, find_by_prev_seq, find_by_seq, find_earlier_by_duration, find_later_by_duration, plan_transition,
+    find_by_next_seq, find_by_prev_seq, find_by_seq, find_earlier_by_duration,
+    find_later_by_duration, plan_transition,
 };
 use crate::undo::persistence::{hash_buffer, load_undo, save_undo};
 use crate::undo::tree::UndoTree;
