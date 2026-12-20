@@ -46,6 +46,12 @@ pub enum Command {
     Redo {
         count: Option<usize>,
     },
+    UndoNext {
+        count: Option<usize>,
+    },
+    UndoPrev {
+        count: Option<usize>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -284,6 +290,24 @@ impl Parser {
         let Key::Char(c) = key else {
             return Parsed::Invalid;
         };
+
+        if self.operator.is_none() {
+            match c {
+                '+' => {
+                    return match self.count() {
+                        Some(count) => Parsed::Complete(Command::UndoNext { count }),
+                        None => Parsed::Invalid,
+                    };
+                }
+                '-' => {
+                    return match self.count() {
+                        Some(count) => Parsed::Complete(Command::UndoPrev { count }),
+                        None => Parsed::Invalid,
+                    };
+                }
+                _ => {}
+            }
+        }
 
         let motion = match c {
             'g' => Motion::FileStart,

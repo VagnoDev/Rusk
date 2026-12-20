@@ -13,9 +13,9 @@ use crate::{
     input::keyboard::keybinding,
     io::save::save,
     undo::{
-        apply::{apply_redo_steps, apply_undo_steps},
+        apply::{UndoOutcome, apply_plan, apply_redo_steps, apply_undo_steps},
         format::format_outcome,
-        navigate::{plan_redo, plan_undo},
+        navigate::{find_by_next_seq, find_by_prev_seq, plan_redo, plan_transition, plan_undo},
         recorder::UndoRecorder,
         tree::UndoTree,
     },
@@ -458,6 +458,36 @@ fn run_command(
 
             send_message(context, outcome, MessageLevel::Success);
         }
+        Command::UndoPrev { count } => {
+            let steps = count.unwrap_or(1);
+            let mut outcome = UndoOutcome::AlreadyAtOldest;
+
+            for _ in 0..steps {
+                let Some(target) = find_by_prev_seq(tree) else {
+                    break;
+                };
+                let plan = plan_transition(tree, target);
+                outcome = apply_plan(buffer, tree, &plan.undo, &plan.redo);
+            }
+
+            let outcome = format_outcome(&outcome);
+            send_message(context, outcome, MessageLevel::Success);
+        }
+        Command::UndoNext { count } => {
+            let steps = count.unwrap_or(1);
+            let mut outcome = UndoOutcome::AlreadyAtNewest;
+
+            for _ in 0..steps {
+                let Some(target) = find_by_next_seq(tree) else {
+                    break;
+                };
+                let plan = plan_transition(tree, target);
+                outcome = apply_plan(buffer, tree, &plan.undo, &plan.redo);
+            }
+
+            let outcome = format_outcome(&outcome);
+            send_message(context, outcome, MessageLevel::Success);
+        }
     }
 }
 
@@ -869,8 +899,23 @@ fn manager(
                         &command,
                         parser::Command::Write(_) | parser::Command::WriteQuit(_)
                     );
+                    let is_undo = matches!(
+                        &command,
+                        parser::Command::Undo(_)
+                            | parser::Command::Earlier(_)
+                            | parser::Command::Later(_)
+                            | parser::Command::UndoList
+                            | parser::Command::Wundo(_)
+                            | parser::Command::Rundo(_)
+                    );
                     let force = matches!(&command, parser::Command::ForceQuit);
-                    let status = match executor::execute(command, lines, context) {
+                    let open = &mut buffers[*active_buffer];
+                    let status = match executor::execute(
+                        command,
+                        &mut open.buffer,
+                        context,
+                        &mut open.undo_tree,
+                    ) {
                         Ok(status) => status,
                         Err(error) => {
                             set_normal(context);
@@ -882,6 +927,10 @@ fn manager(
                             return Ok(Status::Continue);
                         }
                     };
+
+                    if is_undo {
+                        set_normal(context);
+                    }
 
                     if is_saving {
                         buffers[*active_buffer].path = context.file_path.clone();
@@ -1385,7 +1434,8 @@ mod tests {
         let (mut buffers, mut c) = open(&path);
         buffers[0].buffer.modified = true;
         let command = parser::Command::Write(Some(other.to_string_lossy().to_string()));
-        executor::execute(command, &mut buffers[0].buffer, &mut c).unwrap();
+        let open = &mut buffers[0];
+        executor::execute(command, &mut open.buffer, &mut c, &mut open.undo_tree).unwrap();
         assert!(buffers[0].buffer.modified);
         assert_eq!(c.file_path, Some(path.clone()));
         std::fs::remove_file(path).unwrap();
@@ -1396,9 +1446,10 @@ mod tests {
     fn write_names_unnamed_buffer() {
         let other = temp_file("write_unnamed", "");
         let (mut b, mut c) = setup(&["text"]);
+        let mut tree = UndoTree::new(true);
         b.modified = true;
         let command = parser::Command::Write(Some(other.to_string_lossy().to_string()));
-        executor::execute(command, &mut b, &mut c).unwrap();
+        executor::execute(command, &mut b, &mut c, &mut tree).unwrap();
         assert!(!b.modified);
         assert_eq!(c.file_path, Some(other.clone()));
         std::fs::remove_file(other).unwrap();
@@ -1407,9 +1458,10 @@ mod tests {
     #[test]
     fn write_error_keeps_buffer() {
         let (mut b, mut c) = setup(&["text"]);
+        let mut tree = UndoTree::new(true);
         b.modified = true;
         let command = parser::Command::Write(Some("/rusk_missing_dir/file".to_string()));
-        assert!(executor::execute(command, &mut b, &mut c).is_err());
+        assert!(executor::execute(command, &mut b, &mut c, &mut tree).is_err());
         assert!(b.modified);
     }
 }

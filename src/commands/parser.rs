@@ -6,6 +6,12 @@ pub enum Command {
     WriteQuit(Option<String>),
     Edit(Option<String>),
     ForceEdit(Option<String>),
+    Undo(usize),
+    Wundo(Option<String>),
+    Rundo(Option<String>),
+    UndoList,
+    Earlier(Option<String>),
+    Later(Option<String>),
     Unknown,
 }
 
@@ -16,15 +22,24 @@ pub fn parse(input: &str) -> Command {
         return Command::Unknown;
     };
 
-    let path = parts.next().map(String::from);
+    let arg = parts.next().map(String::from);
 
     match name {
-        "q" if path.is_none() => Command::Quit,
-        "q!" if path.is_none() => Command::ForceQuit,
-        "w" => Command::Write(path),
-        "wq" => Command::WriteQuit(path),
-        "e" => Command::Edit(path),
-        "e!" => Command::ForceEdit(path),
+        "q" if arg.is_none() => Command::Quit,
+        "q!" if arg.is_none() => Command::ForceQuit,
+        "w" => Command::Write(arg),
+        "wq" => Command::WriteQuit(arg),
+        "e" => Command::Edit(arg),
+        "e!" => Command::ForceEdit(arg),
+        "undo" | "u" => match arg.and_then(|s| s.parse::<usize>().ok()) {
+            Some(n) => Command::Undo(n),
+            None => Command::Unknown,
+        },
+        "wundo" => Command::Wundo(arg),
+        "rundo" => Command::Rundo(arg),
+        "undolist" if arg.is_none() => Command::UndoList,
+        "earlier" => Command::Earlier(arg),
+        "later" => Command::Later(arg),
         _ => Command::Unknown,
     }
 }

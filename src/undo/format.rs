@@ -7,7 +7,7 @@ fn format_relative_time(timestamp: SystemTime) -> String {
 
     match secs {
         0..=1 => "1 second ago".to_string(),
-        2..=59 => format!("{secs} ago"),
+        2..=59 => format!("{secs} seconds ago"),
         60..=3599 => {
             let mins = secs / 60;
             if mins == 1 {
@@ -46,19 +46,23 @@ pub fn format_outcome(outcome: &UndoOutcome) -> String {
             timestamp,
             is_undo,
         } => {
-            if *steps == 1 {
+            let action = if *is_undo { "before" } else { "after" };
+            let changes = if *steps == 1 {
                 "1 change".to_string()
             } else {
                 format!("{steps} changes")
             };
 
-            match line_delta {
-                1 => "1 more line".to_string(),
-                2.. => format!("{line_delta} more lines"),
-                -1 => ", 1 line less".to_string(),
-                ..=-2 => format!(", {} line less", line_delta.abs()),
-                _ => String::new(),
-            }
+            let lines = match line_delta {
+                1 => "; 1 more line".to_string(),
+                2.. => format!("; {line_delta} more lines"),
+                -1 => "; 1 line less".to_string(),
+                ..=-2 => format!("; {} lines less", line_delta.abs()),
+                0 => String::new(),
+            };
+
+            let ago = format_relative_time(*timestamp);
+            format!("{changes} ({action} #{seq}, {ago}){lines}")
         }
     }
 }

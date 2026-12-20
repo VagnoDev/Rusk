@@ -1,12 +1,16 @@
-use std::time::SystemTime;
+use std::{collections::HashSet, time::SystemTime};
+
+use serde::{Deserialize, Serialize};
 
 use crate::undo::entry::{CursorPos, LineDelta, NodeId, Seq, UndoNode};
 
+#[derive(Serialize, Deserialize)]
 pub struct UndoTree {
     nodes: Vec<UndoNode>,
     current: NodeId,
     saved_mode: Option<NodeId>,
     next_seq: Seq,
+    save_count: usize,
 }
 
 impl UndoTree {
@@ -20,6 +24,7 @@ impl UndoTree {
             timestamp: SystemTime::now(),
             cursor_after: CursorPos { line: 0, col: 0 },
             cursor_before: CursorPos { line: 0, col: 0 },
+            save_numbers: None,
         };
 
         UndoTree {
@@ -27,6 +32,7 @@ impl UndoTree {
             current: 0,
             saved_mode: if is_file_saved { Some(0) } else { None },
             next_seq: 1,
+            save_count: 0,
         }
     }
 
@@ -47,6 +53,7 @@ impl UndoTree {
             timestamp: SystemTime::now(),
             cursor_after: cursore_after,
             cursor_before: cursor_before,
+            save_numbers: None,
         };
 
         self.nodes.push(new_node);
@@ -63,7 +70,8 @@ impl UndoTree {
         self.saved_mode = Some(self.current)
     }
 
-    pub fn is_modified(&self) -> bool {
+    pub fn is_modified(&mut self) -> bool {
+        self.save_count += 1;
         Some(self.current) != self.saved_mode
     }
 
@@ -81,5 +89,59 @@ impl UndoTree {
 
     pub fn node_mut(&mut self, id: NodeId) -> &mut UndoNode {
         &mut self.nodes[id]
+    }
+
+    pub fn lca(&self, a: NodeId, b: NodeId) -> NodeId {
+        let mut set = HashSet::<NodeId>::new();
+        let mut cur = a;
+        loop {
+            set.insert(cur);
+            match self.nodes[cur].parent {
+                Some(p) => cur = p,
+                None => break,
+            };
+        }
+
+        cur = b;
+        loop {
+            if set.contains(&cur) {
+                return cur;
+            }
+
+            match self.nodes[cur].parent {
+                Some(p) => cur = p,
+                None => break,
+            }
+        }
+
+        return 0;
+    }
+
+    pub fn reset_to_current(&mut self) {
+        let cur = &self.nodes[self.current];
+
+        let save = if self.saved_mode == Some(self.current) {
+            Some(0)
+        } else {
+            None
+        };
+
+        self.nodes = vec![UndoNode {
+            seq: cur.seq,
+            timestamp: cur.timestamp,
+            cursor_before: cur.cursor_before,
+            cursor_after: cur.cursor_after,
+            parent: None,
+            children: Vec::new(),
+            active_child: None,
+            deltas: Vec::new(),
+            save_numbers: cur.save_numbers,
+        }];
+        self.saved_mode = save;
+        self.current = 0;
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
     }
 }

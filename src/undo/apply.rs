@@ -32,6 +32,15 @@ fn swap_delta(buffer: &mut Buffer, delta: &mut LineDelta) {
     delta.old_line = line_extracted;
 }
 
+fn restore_cursor(buffer: &mut Buffer, pos: crate::undo::entry::CursorPos) {
+    let index = pos.line.min(buffer.line_count().saturating_sub(1));
+    let line_len = buffer.line(index).unwrap_or("").chars().count();
+    let col = pos.col.min(line_len);
+
+    buffer.row = col;
+    buffer.column = index;
+}
+
 pub fn apply_undo_steps(buffer: &mut Buffer, tree: &mut UndoTree, steps: &[NodeId]) -> UndoOutcome {
     if steps.is_empty() {
         return UndoOutcome::AlreadyAtOldest;
@@ -51,12 +60,7 @@ pub fn apply_undo_steps(buffer: &mut Buffer, tree: &mut UndoTree, steps: &[NodeI
     }
 
     if let Some(pos) = target_cursor {
-        let index = pos.line.min(buffer.line_count().saturating_sub(1));
-        let line_len = buffer.line(index).unwrap_or("").chars().count();
-        let col = pos.col.min(line_len);
-
-        buffer.column = index;
-        buffer.row = col;
+        restore_cursor(buffer, pos);
     }
 
     buffer.modified = tree.is_modified();
@@ -92,12 +96,7 @@ pub fn apply_redo_steps(buffer: &mut Buffer, tree: &mut UndoTree, steps: &[NodeI
     }
 
     if let Some(pos) = target_cursor {
-        let index = pos.line.min(buffer.line_count().saturating_sub(1));
-        let line_len = buffer.line(index).unwrap_or("").chars().count();
-        let col = pos.col.min(line_len);
-
-        buffer.column = index;
-        buffer.row = col;
+        restore_cursor(buffer, pos);
     }
 
     buffer.modified = tree.is_modified();
@@ -110,5 +109,39 @@ pub fn apply_redo_steps(buffer: &mut Buffer, tree: &mut UndoTree, steps: &[NodeI
         seq: current.seq,
         timestamp: current.timestamp,
         is_undo: false,
+    }
+}
+
+pub fn apply_plan(
+    buffer: &mut Buffer,
+    tree: &mut UndoTree,
+    undo_steps: &[NodeId],
+    redo_steps: &[NodeId],
+) -> UndoOutcome {
+    if undo_steps.is_empty() && redo_steps.is_empty() {
+        return UndoOutcome::AlreadyAtOldest;
+    }
+
+    let len = buffer.line_count();
+    let mut is_undo = true;
+
+    if !undo_steps.is_empty() {
+        apply_undo_steps(buffer, tree, undo_steps);
+    }
+
+    if !redo_steps.is_empty() {
+        apply_redo_steps(buffer, tree, redo_steps);
+        is_undo = false;
+    }
+
+    let current = tree.node(tree.current());
+    let line_delta = buffer.line_count() as isize - len as isize;
+
+    UndoOutcome::Applied {
+        steps: undo_steps.len() + redo_steps.len(),
+        line_delta,
+        seq: current.seq,
+        timestamp: current.timestamp,
+        is_undo,
     }
 }
